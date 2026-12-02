@@ -331,6 +331,20 @@ def _enable_dpi_awareness() -> None:
         pass
 
 
+def icon_path() -> Path:
+    """Icona della finestra: dentro l'exe sta nella cartella di estrazione, altrimenti nel progetto."""
+    base = getattr(sys, "_MEIPASS", None)
+    return (Path(base) if base else Path(__file__).resolve().parent.parent) / "assets" / "icon.ico"
+
+
+def _set_icon(root: tk.Tk) -> None:
+    """Se l'icona manca resta quella di Tk: non è un motivo per non aprire il launcher."""
+    try:
+        root.iconbitmap(default=str(icon_path()))
+    except tk.TclError:
+        pass
+
+
 def claim_single_instance(name: str = MUTEX_NAME) -> bool:
     """Vero se questa è la prima copia del launcher, con un mutex di Windows dal nome dato.
 
@@ -353,6 +367,7 @@ def claim_single_instance(name: str = MUTEX_NAME) -> bool:
 def main() -> None:
     _enable_dpi_awareness()
     root = tk.Tk()
+    _set_icon(root)
     if not claim_single_instance():
         root.withdraw()
         messagebox.showinfo(TITLE, ALREADY_RUNNING, parent=root)

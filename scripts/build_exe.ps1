@@ -28,6 +28,7 @@ if (-not (Test-Path $pack)) {
 Push-Location $root
 try {
     & $python -m PyInstaller --noconfirm --onefile --windowed --noupx --name WWM-Italiano `
+        --icon assets\icon.ico --add-data "assets\icon.ico;assets" `
         --collect-all zstandard --distpath dist --workpath build launcher_main.py
     $pyinstallerCode = $LASTEXITCODE
 } finally {

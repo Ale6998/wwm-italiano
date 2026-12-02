@@ -135,5 +135,14 @@ class SingleInstanceTest(unittest.TestCase):
         tk_root.return_value.mainloop.assert_not_called()
 
 
+class IconTest(unittest.TestCase):
+    def test_shipped_icon_is_an_ico_with_all_sizes(self) -> None:
+        from wwmit.gui import icon_path
+
+        data = icon_path().read_bytes()
+        self.assertEqual(data[:4], bytes((0, 0, 1, 0)))
+        self.assertEqual(int.from_bytes(data[4:6], "little"), 7)
+
+
 if __name__ == "__main__":
     unittest.main()
