@@ -5,14 +5,15 @@ Ogni errore esce come LauncherError, con una frase in italiano e senza tracce te
 
 import json
 import os
+import threading
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
 
-from wwmit.apply import ApplyError, GameState, apply_pack, game_state
-from wwmit.gamedir import find_game, is_game_dir, resolve_game_dir, steam_build
+from wwmit.apply import ApplyError, GameState, apply_pack, game_state, keep_reset_target_patched
+from wwmit.gamedir import find_game, is_game_dir, resolve_game_dir, search_game, steam_build
 from wwmit.install import InstallError, restore
 from wwmit.mapfile import FormatError
 from wwmit.pack import PackError, read_pack
@@ -20,6 +21,8 @@ from wwmit.pack import PackError, read_pack
 SETTINGS = "settings.json"
 STEAM_URI = "steam://rungameid/3564740"
 INSTALLED = "Traduzione installata."
+RESET_WATCH_SECONDS = 120.0
+RESET_WATCH_INTERVAL = 0.02
 
 
 @dataclass(frozen=True)
@@ -59,11 +62,13 @@ class Launcher:
         pack_path: Path,
         running: Callable[[Path], bool],
         finder: Callable[[], Path | None] = find_game,
+        searcher: Callable[[], Path | None] = search_game,
     ) -> None:
         self.data = data
         self.pack_path = pack_path
         self._running = running
         self._finder = finder
+        self._searcher = searcher
         self._settings = self._load_settings()
 
     def _load_settings(self) -> dict:
@@ -122,6 +127,18 @@ class Launcher:
             self._settings["game"] = str(game)
             self._save_settings()
 
+    def search(self) -> Path | None:
+        """Cerca il gioco con i metodi automatici e poi sul disco; se lo trova lo ricorda."""
+        with self._guarded():
+            game = self._finder()
+            if game is None:
+                game = self._searcher()
+            if game is None or not is_game_dir(game):
+                return None
+            self._settings["game"] = str(game)
+            self._save_settings()
+            return game
+
     def accept_warning(self) -> None:
         with self._guarded():
             self._settings["warning_accepted"] = True
@@ -159,6 +176,18 @@ class Launcher:
     def launch(self, opener: Callable[[str], None] | None = None) -> None:
         """Avvia il gioco passando da Steam (steam://), non dall'eseguibile del gioco."""
         open_uri = opener if opener is not None else os.startfile
+        try:
+            pack = read_pack(self.pack_path)
+        except (PackError, OSError):
+            pack = None
+        game = self.game()
+        if pack is not None and pack.files and game is not None:
+            threading.Thread(
+                target=keep_reset_target_patched,
+                args=(game, pack),
+                kwargs={"timeout": RESET_WATCH_SECONDS, "interval": RESET_WATCH_INTERVAL},
+                daemon=True,
+            ).start()
         try:
             open_uri(STEAM_URI)
         except OSError as error:

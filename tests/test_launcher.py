@@ -1,15 +1,18 @@
 import contextlib
+import hashlib
 import json
 import sqlite3
 import stat
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from test_mapfile import META, make_file, text_table
 from wwmit.apply import GameState
 from wwmit.db import SCHEMA
 from wwmit.install import TARGETS
+from wwmit import launcher as launcher_module
 from wwmit.launcher import STEAM_URI, Launcher, LauncherError
 from wwmit.mapfile import read_strings
 from wwmit.pack import write_pack
@@ -63,8 +66,8 @@ class LauncherTest(unittest.TestCase):
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(data)
 
-    def new_launcher(self, running=lambda game: False, finder=lambda: None) -> Launcher:
-        return Launcher(self.data, self.pack_path, running, finder=finder)
+    def new_launcher(self, running=lambda game: False, finder=lambda: None, searcher=lambda: None) -> Launcher:
+        return Launcher(self.data, self.pack_path, running, finder=finder, searcher=searcher)
 
     def test_install_requires_accepted_warning(self) -> None:
         launcher = self.new_launcher()
@@ -152,6 +155,35 @@ class LauncherTest(unittest.TestCase):
         self._write_game({REL1: rel1_original_with_new_line()})
         self.assertEqual(launcher.report().patch_text, "Patch ripristinata dal gioco o gioco aggiornato: riapplica")
 
+    def test_launcher_installs_and_removes_file_pack(self) -> None:
+        from wwmit.pack import write_file_pack
+        files = {REL1: b"file uno", REL2: b"file due", REL3: b"file tre"}
+        originals = {
+            rel: hashlib.sha256(data).hexdigest() for rel, data in self.originals_bytes.items()
+        }
+        write_file_pack(self.pack_path, "2026-12-14", files, originals, game_build="27220841")
+        launcher = self.new_launcher()
+        launcher.choose(self.game)
+        launcher.accept_warning()
+        self.assertEqual(launcher.install(), "Traduzione installata.")
+        for rel, data in files.items():
+            self.assertEqual((self.game / rel).read_bytes(), data)
+        self.assertEqual(launcher.report().patch_text, "Patch applicata")
+        self.assertIn("Gioco ripristinato", launcher.uninstall())
+        for rel, data in self.originals_bytes.items():
+            self.assertEqual((self.game / rel).read_bytes(), data)
+
+    def test_search_finds_and_remembers_game(self) -> None:
+        launcher = self.new_launcher(searcher=lambda: self.game)
+        self.assertEqual(launcher.search(), self.game)
+        self.assertEqual(launcher.game(), self.game)
+        self.assertEqual(launcher.report().patch_text, "Patch non applicata")
+
+    def test_search_returns_none_and_keeps_settings_when_not_found(self) -> None:
+        launcher = self.new_launcher(searcher=lambda: None)
+        self.assertIsNone(launcher.search())
+        self.assertIsNone(launcher.game())
+
     def test_report_without_game(self) -> None:
         report = self.new_launcher().report()
         self.assertEqual(report.patch_text, "Gioco non trovato")
@@ -171,6 +203,24 @@ class LauncherTest(unittest.TestCase):
         launcher.choose(self.game)
         launcher.accept_warning()
         self.assertEqual(launcher.install(), "Traduzione installata.")
+
+    def test_launch_watcher_reapplies_localdata_after_game_restore(self) -> None:
+        import time
+        from wwmit.pack import write_file_pack
+        files = {REL1: b"u1", REL2: b"u2", REL3: b"u3"}
+        originals = {rel: hashlib.sha256(data).hexdigest() for rel, data in self.originals_bytes.items()}
+        write_file_pack(self.pack_path, "2026-12-14", files, originals)
+        launcher = self.new_launcher(finder=lambda: self.game)
+        launcher.choose(self.game)
+        with mock.patch.object(launcher_module, "RESET_WATCH_SECONDS", 1.0), \
+                mock.patch.object(launcher_module, "RESET_WATCH_INTERVAL", 0.01):
+            launcher.launch(opener=lambda uri: None)
+            self._write_game({REL3: self.originals_bytes[REL3]})
+            deadline = time.monotonic() + 2
+            while (self.game / REL3).read_bytes() != b"u3":
+                if time.monotonic() > deadline:
+                    self.fail("watcher non ha riapplicato LocalData")
+                time.sleep(0.01)
 
     def test_launch_opens_steam_and_reports_failure(self) -> None:
         opened: list[str] = []

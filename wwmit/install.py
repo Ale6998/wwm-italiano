@@ -9,9 +9,9 @@ from pathlib import Path
 
 # File bersaglio, dal meno al più prioritario.
 TARGETS: tuple[str, ...] = (
-    "Package/HD/oversea/locale/translate_words_map_en",
-    "Package/HD/oversea/locale/translate_words_map_en_diff",
-    "LocalData/Patch/HD/oversea/locale/translate_words_map_en_diff",
+    "Package/HD/oversea/v2/locale/translate_words_map_en",
+    "Package/HD/oversea/v2/locale/translate_words_map_en_diff",
+    "LocalData/Patch/HD/oversea/v2/locale/translate_words_map_en_diff",
 )
 MARGIN = 256 * 1024 * 1024
 STATE_ROOM = 1024 * 1024

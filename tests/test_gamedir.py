@@ -6,7 +6,7 @@ from pathlib import Path
 from unittest import mock
 
 from wwmit import gamedir
-from wwmit.gamedir import find_game, game_running, is_game_dir, resolve_game_dir, steam_build
+from wwmit.gamedir import find_game, game_running, is_game_dir, resolve_game_dir, search_game, steam_build
 from wwmit.install import TARGETS
 
 GAME_FOLDER = "Where Winds Meet"
@@ -76,6 +76,41 @@ class FindGameTest(unittest.TestCase):
         game = make_game(self.steam)
         self.assertTrue(is_game_dir(game))
         self.assertFalse(is_game_dir(self.root / "vuota"))
+
+    def test_is_game_dir_accepts_v25_v2_locale_layout(self) -> None:
+        game = self.root / "gioco 2.5"
+        target = game / "Package" / "HD" / "oversea" / "v2" / "locale" / "translate_words_map_en"
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(b"originale")
+        self.assertTrue(is_game_dir(game))
+
+
+class SearchGameTest(unittest.TestCase):
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.root = Path(self._tmp.name)
+
+    def _make_game_at(self, folder: Path) -> Path:
+        target = folder / TARGETS[0]
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(b"originale")
+        return folder
+
+    def test_search_finds_nested_game_folder(self) -> None:
+        game = self._make_game_at(self.root / "Giochi" / "SteamLibrary" / "steamapps" / "common" / "Where Winds Meet")
+        self.assertEqual(search_game([self.root]), game)
+
+    def test_search_skips_system_folders(self) -> None:
+        self._make_game_at(self.root / "Windows" / "Where Winds Meet")
+        game = self._make_game_at(self.root / "Giochi" / "Where Winds Meet")
+        self.assertEqual(search_game([self.root]), game)
+
+    def test_search_returns_none_when_missing_and_skips_unreadable(self) -> None:
+        empty = self.root / "vuota"
+        empty.mkdir()
+        with mock.patch.object(gamedir.os, "scandir", side_effect=PermissionError):
+            self.assertIsNone(search_game([empty]))
 
 
 class ResolveGameDirTest(unittest.TestCase):

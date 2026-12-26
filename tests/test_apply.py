@@ -1,10 +1,13 @@
+import hashlib
 import shutil
 import tempfile
+import threading
+import time
 import unittest
 from pathlib import Path
 
 from test_mapfile import META, make_file, text_table
-from wwmit.apply import ApplyError, GameState, Result, apply_pack, game_state
+from wwmit.apply import ApplyError, GameState, Result, apply_pack, game_state, keep_reset_target_patched
 from wwmit.install import TARGETS, restore
 from wwmit.mapfile import read_strings
 from wwmit.pack import Pack, source_key
@@ -103,6 +106,69 @@ class ApplyTest(unittest.TestCase):
         self.assertFalse(self.data.exists())
         self.assertEqual((self.game / REL1).read_bytes(), translated)
 
+    def _file_pack(self, files: dict[str, bytes] | None = None, originals: dict[str, str] | None = None) -> Pack:
+        files = files or {REL1: b"T1", REL2: b"T2", REL3: b"T3"}
+        original_hashes = originals or {
+            rel: hashlib.sha256(data).hexdigest() for rel, data in self.originals_bytes.items()
+        }
+        return Pack(created="2026-12-14", entries={}, files=files, original_hashes=original_hashes)
+
+    def test_file_pack_installs_and_restores(self) -> None:
+        result = apply_pack(self.game, self.data, self._file_pack())
+        self.assertEqual(result, Result(italian=0, english=0))
+        for i, rel in enumerate(TARGETS, 1):
+            self.assertEqual((self.game / rel).read_bytes(), f"T{i}".encode())
+        self.assertEqual(game_state(self.game, self.data), GameState.INSTALLED)
+        self.assertEqual(restore(self.game, self.data), [])
+        for rel, data in self.originals_bytes.items():
+            self.assertEqual((self.game / rel).read_bytes(), data)
+
+    def test_file_pack_refuses_unknown_game_file(self) -> None:
+        pack_v2 = self._file_pack()
+        self._write_game({REL1: b"cambiato da Steam"})
+        with self.assertRaisesRegex(ApplyError, "Steam"):
+            apply_pack(self.game, self.data, pack_v2)
+        self.assertFalse(self.data.exists())
+        self.assertEqual((self.game / REL2).read_bytes(), self.originals_bytes[REL2])
+
+    def test_file_pack_can_be_reapplied_after_localdata_reset(self) -> None:
+        pack_v2 = self._file_pack()
+        apply_pack(self.game, self.data, pack_v2)
+        self._write_game({REL3: self.originals_bytes[REL3]})
+        self.assertEqual(game_state(self.game, self.data), GameState.INSTALLED)
+        apply_pack(self.game, self.data, pack_v2)
+        self.assertEqual((self.game / REL3).read_bytes(), b"T3")
+        self.assertEqual(restore(self.game, self.data), [])
+        self.assertEqual((self.game / REL3).read_bytes(), self.originals_bytes[REL3])
+
+    def test_watcher_reapplies_localdata_after_game_restores_original(self) -> None:
+        pack_v2 = self._file_pack()
+        apply_pack(self.game, self.data, pack_v2)
+        self._write_game({REL3: self.originals_bytes[REL3]})
+        stop = threading.Event()
+        thread = threading.Thread(
+            target=keep_reset_target_patched, args=(self.game, pack_v2),
+            kwargs={"timeout": 3, "interval": 0.01, "stop_event": stop}, daemon=True,
+        )
+        thread.start()
+        try:
+            deadline = time.monotonic() + 2
+            while (self.game / REL3).read_bytes() != b"T3":
+                if time.monotonic() > deadline:
+                    self.fail("LocalData non riapplicato")
+                time.sleep(0.01)
+        finally:
+            stop.set()
+            thread.join(timeout=1)
+
+    def test_watcher_leaves_unknown_localdata_alone(self) -> None:
+        pack_v2 = self._file_pack()
+        apply_pack(self.game, self.data, pack_v2)
+        unknown = b"file nuovo del gioco"
+        self._write_game({REL3: unknown})
+        keep_reset_target_patched(self.game, pack_v2, timeout=0.1, interval=0.01)
+        self.assertEqual((self.game / REL3).read_bytes(), unknown)
+
     def test_restore_after_apply_reads_not_installed(self) -> None:
         # REL3 non ha testi: il suo output coincide con l'originale e non deve far sembrare il gioco "nostro".
         apply_pack(self.game, self.data, self.pack)
@@ -136,11 +202,11 @@ class ApplyTest(unittest.TestCase):
         self._write_game({REL1: self.originals_bytes[REL1]})
         self.assertEqual(game_state(self.game, self.data), GameState.UPDATED)
 
-    def test_game_state_localdata_unknown_content_is_updated(self) -> None:
+    def test_game_state_localdata_rewritten_by_game_is_installed(self) -> None:
         self._with_translatable_localdata()
         apply_pack(self.game, self.data, self.pack)
         self._write_game({REL3: make_file([META, text_table([(16, b"Settings"), (19, b"Nuovo")])], [False, True])})
-        self.assertEqual(game_state(self.game, self.data), GameState.UPDATED)
+        self.assertEqual(game_state(self.game, self.data), GameState.INSTALLED)
 
     def test_game_state_only_localdata_original_is_not_installed(self) -> None:
         original = self._with_translatable_localdata()

@@ -6,6 +6,7 @@ Registro e file di Steam sono dati esterni: se mancano o sono rovinati si va ava
 import os
 import re
 import sys
+from collections import deque
 from collections.abc import Callable, Iterable, Iterator
 from pathlib import Path
 
@@ -31,6 +32,81 @@ def is_game_dir(path: Path) -> bool:
 
 
 MAX_PARENT_LEVELS = 8
+MAX_SEARCH_DEPTH = 8
+_SKIP_DIRS = frozenset({
+    "Windows", "$Recycle.Bin", "System Volume Information", "Recovery", "PerfLogs", "Config.Msi",
+    "$WinREAgent", "MSOCache", "AppData", "WindowsApps", "node_modules", "__pycache__", ".git",
+    ".venv", "venv",
+})
+_FILE_ATTRIBUTE_REPARSE_POINT = 0x400
+
+
+def _local_roots() -> list[Path]:
+    """Unità locali e rimovibili (niente rete né CD); su Windows, altrimenti la radice."""
+    if sys.platform == "win32":
+        try:
+            import ctypes
+            kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+            mask = kernel32.GetLogicalDrives()
+            roots = []
+            for index in range(26):
+                if mask & (1 << index):
+                    root = f"{chr(65 + index)}:\\"
+                    if kernel32.GetDriveTypeW(root) in (2, 3):  # DRIVE_REMOVABLE, DRIVE_FIXED
+                        roots.append(Path(root))
+            return roots
+        except (AttributeError, OSError):
+            pass
+    return [Path("/")]
+
+
+def _is_real_dir(entry: os.DirEntry) -> bool:
+    if entry.is_symlink() or not entry.is_dir(follow_symlinks=False):
+        return False
+    try:
+        attributes = getattr(entry.stat(follow_symlinks=False), "st_file_attributes", 0)
+    except OSError:
+        return False
+    return not (attributes & _FILE_ATTRIBUTE_REPARSE_POINT)
+
+
+def search_game(roots: Iterable[Path] | None = None, max_depth: int = MAX_SEARCH_DEPTH) -> Path | None:
+    """Cerca la cartella di Where Winds Meet nelle unità indicate, in ampiezza.
+
+    Salta cartelle di sistema, link/giunzioni e cartelle illeggibili; restituisce la prima trovata.
+    """
+    queue: deque[tuple[Path, int]] = deque()
+    for root in (roots if roots is not None else _local_roots()):
+        queue.append((Path(root), 0))
+    seen: set[str] = set()
+    while queue:
+        folder, depth = queue.popleft()
+        try:
+            key = os.path.normcase(os.path.abspath(folder))
+        except OSError:
+            continue
+        if key in seen:
+            continue
+        seen.add(key)
+        if is_game_dir(folder):
+            return folder
+        if depth >= max_depth:
+            continue
+        try:
+            entries = list(os.scandir(folder))
+        except (OSError, ValueError):
+            continue
+        for entry in entries:
+            if entry.name in _SKIP_DIRS or entry.name.startswith("$"):
+                continue
+            if not _is_real_dir(entry):
+                continue
+            child = Path(entry.path)
+            if is_game_dir(child):
+                return child
+            if depth + 1 < max_depth:
+                queue.append((child, depth + 1))
+    return None
 
 
 def _child_folders(folder: Path) -> list[Path]:

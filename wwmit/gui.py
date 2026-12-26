@@ -40,6 +40,8 @@ from wwmit.theme import (
 
 TITLE = "Where Winds Meet — Italiano"
 NOT_FOUND_HINT = "Gioco non trovato: premi Cambia e scegli la cartella del gioco (va bene anche la cartella di Steam)."
+SEARCHING = "Ricerca della cartella del gioco in corso..."
+SEARCH_FAILED = "Gioco non trovato durante la ricerca: usare Cambia e scegliere la cartella a mano."
 PACK_NAME = "traduzione-it.wwmit"
 WARNING_TEXT = (
     "Modificare i file di Where Winds Meet può violare le regole del gioco e portare al ban dell'account. "
@@ -110,7 +112,8 @@ class LauncherWindow:
             anchor="w",
         ).grid(row=6, column=0, sticky="ew", pady=(px(self.root, 2 * GAP), 0))
         self._buttons = [
-            self.launch_button, self.install_button, self.uninstall_button, self.check_button, self.change_button,
+            self.launch_button, self.install_button, self.uninstall_button, self.check_button,
+            self.search_button, self.change_button,
         ]
 
     def _build_header(self, outer: tk.Frame) -> None:
@@ -141,10 +144,16 @@ class LauncherWindow:
         label(inner, text="Cartella del gioco", surface=CARD, fg=MUTED, font=FONT_SMALL, anchor="w").grid(
             row=3, column=0, columnspan=2, sticky="ew"
         )
-        self.change_button = FlatButton(
-            inner, "Cambia", self._on_change, surface=CARD, padx=px(self.root, 14), pady=px(self.root, 4)
+        buttons = tk.Frame(inner, bg=CARD)
+        buttons.grid(row=3, column=2, sticky="e")
+        self.search_button = FlatButton(
+            buttons, "Cerca nel PC", self._on_search, surface=CARD, padx=px(self.root, 14), pady=px(self.root, 4)
         )
-        self.change_button.grid(row=3, column=2, sticky="e")
+        self.search_button.pack(side="left", padx=(0, px(self.root, GAP)))
+        self.change_button = FlatButton(
+            buttons, "Cambia", self._on_change, surface=CARD, padx=px(self.root, 14), pady=px(self.root, 4)
+        )
+        self.change_button.pack(side="left")
         label(
             inner,
             textvariable=self.game_text,
@@ -302,8 +311,21 @@ class LauncherWindow:
         try:
             self.launcher.choose(Path(path))
         except LauncherError as error:
+            self.game_text.set(str(Path(path)))
             self.message_text.set(str(error))
             return
+        self.message_text.set("")
+        self._start(self._read_view, self._show)
+
+    def _on_search(self) -> None:
+        self.message_text.set(SEARCHING)
+        self._start(self.launcher.search, self._after_search)
+
+    def _after_search(self, found: Path | None) -> None:
+        if found is None:
+            self.message_text.set(SEARCH_FAILED)
+            return
+        self.message_text.set("")
         self._start(self._read_view, self._show)
 
     def _on_close(self) -> None:

@@ -1,6 +1,8 @@
 work/
 .venv/
 __pycache__/
+docs/backup-vault-*/
 dist/
 build/
 *.spec
+release/

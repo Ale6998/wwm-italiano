@@ -19,6 +19,8 @@ class FakeLauncher:
     def __init__(self, game: Path | None, report: Report) -> None:
         self._game = game
         self._report = report
+        self.valid_game: Path | None = None
+        self.search_result: Path | None = None
 
     def game(self) -> Path | None:
         return self._game
@@ -28,6 +30,18 @@ class FakeLauncher:
 
     def warning_accepted(self) -> bool:
         return True
+
+    def choose(self, path: Path) -> None:
+        if self.valid_game is None or path != self.valid_game:
+            raise gui.LauncherError("In questa cartella non c'è Where Winds Meet: scegliere la cartella giusta.")
+        self._game = path
+        self._report = Report("Versione compatibile", True, "Patch non applicata", False)
+
+    def search(self) -> Path | None:
+        if self.search_result is not None:
+            self._game = self.search_result
+            self._report = Report("Versione compatibile", True, "Patch non applicata", False)
+        return self.search_result
 
 
 class DotColorTest(unittest.TestCase):
@@ -104,6 +118,40 @@ class LauncherWindowTest(unittest.TestCase):
         self.assertEqual(window.patch_dot.color, NEUTRAL)
         self.assertEqual(window.message_text.get(), NOT_FOUND_HINT)
         self.assertFalse(any("%" in text for text in self._widget_texts()))
+
+    def _wait_for(self, predicate) -> None:
+        deadline = time.monotonic() + 5
+        while not predicate():
+            if time.monotonic() > deadline:
+                self.fail("aggiornamento non arrivato")
+            self.root.update()
+            time.sleep(0.01)
+
+    def test_choosing_correct_folder_clears_old_folder_error(self) -> None:
+        launcher = FakeLauncher(None, Report("Versione non verificabile", None, "Gioco non trovato", False))
+        launcher.valid_game = GAME
+        window = self._window(launcher._game, launcher._report)
+        window.launcher = launcher
+        wrong = Path("C:/cartella/sbagliata")
+        with mock.patch.object(gui.filedialog, "askdirectory", return_value=str(wrong)):
+            window._on_change()
+        self.assertIn("In questa cartella", window.message_text.get())
+        self.assertEqual(window.game_text.get(), str(wrong))
+        with mock.patch.object(gui.filedialog, "askdirectory", return_value=str(GAME)):
+            window._on_change()
+        self._wait_for(lambda: window.game_text.get() == str(GAME))
+        self.assertEqual(window.message_text.get(), "")
+        self.assertEqual(window.patch_text.get(), "Patch non applicata")
+
+    def test_search_button_finds_game_and_clears_message(self) -> None:
+        launcher = FakeLauncher(None, Report("Versione non verificabile", None, "Gioco non trovato", False))
+        launcher.search_result = GAME
+        window = self._window(launcher._game, launcher._report)
+        window.launcher = launcher
+        window._on_search()
+        self._wait_for(lambda: window.game_text.get() == str(GAME))
+        self.assertEqual(window.message_text.get(), "")
+        self.assertEqual(window.patch_text.get(), "Patch non applicata")
 
 
 class SingleInstanceTest(unittest.TestCase):
