@@ -137,6 +137,42 @@ class PackTest(unittest.TestCase):
         with self.assertRaises(PackError):
             read_pack(self.out)
 
+    def test_file_pack_roundtrip_keeps_files_and_originals(self) -> None:
+        from wwmit.pack import write_file_pack
+        files = {
+            "Package/HD/oversea/v2/locale/translate_words_map_en": b"contenuto uno",
+            "Package/HD/oversea/v2/locale/translate_words_map_en_diff": b"contenuto due",
+        }
+        originals = {rel: hashlib.sha256(b"orig " + rel.encode()).hexdigest() for rel in files}
+        self.assertEqual(write_file_pack(self.out, "2026-12-14", files, originals, game_build="27220841"), 2)
+        loaded = read_pack(self.out)
+        self.assertEqual(loaded.created, "2026-12-14")
+        self.assertEqual(loaded.game_build, "27220841")
+        self.assertEqual(dict(loaded.files), files)
+        self.assertEqual(dict(loaded.original_hashes), originals)
+        self.assertEqual(dict(loaded.entries), {})
+        raw = self.out.read_bytes()
+        self.assertTrue(raw.startswith(pack.MAGIC_FILES))
+        self.assertIn(b"contenuto uno", raw)
+
+    def test_file_pack_refuses_mismatched_original_hashes(self) -> None:
+        from wwmit.pack import write_file_pack
+        with self.assertRaises(PackError):
+            write_file_pack(self.out, "2026-12-14", {"a": b"x"}, {})
+        self.assertFalse(self.out.exists())
+
+    def test_file_pack_read_rejects_truncated_or_corrupted_blob(self) -> None:
+        from wwmit.pack import write_file_pack
+        files = {"a": b"contenuto"}
+        originals = {"a": "0" * 64}
+        write_file_pack(self.out, "2026-12-14", files, originals)
+        good = self.out.read_bytes()
+        for name, data in {"truncated": good[:-1], "corrupted": good[:-len(b"contenuto")] + b"X" * len(b"contenuto")}.items():
+            with self.subTest(case=name):
+                self.out.write_bytes(data)
+                with self.assertRaises(PackError):
+                    read_pack(self.out)
+
     def test_write_refuses_empty_translation(self) -> None:
         make_db(self.root / "vuoto.db", [("Settings", "", "ok")])
         with self.assertRaises(PackError):
@@ -252,7 +288,7 @@ class LoadExcludedTest(unittest.TestCase):
             load_excluded(self.path)
 
     def test_shipped_list_loads(self) -> None:
-        self.assertEqual(len(load_excluded(EXCLUDED_FILE)), 447)
+        self.assertEqual(load_excluded(EXCLUDED_FILE), frozenset({source_key("Quest Details Description")}))
 
 
 if __name__ == "__main__":

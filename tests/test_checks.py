@@ -1,6 +1,6 @@
 import unittest
 
-from wwmit.checks import BLOCKING, check
+from wwmit.checks import BLOCKING, check, tokens
 
 # (originale, traduzione corretta, traduzione sbagliata, codice atteso) per riga di docs/segnaposto.md
 PLACEHOLDER_ROWS = [
@@ -81,6 +81,40 @@ class CheckTest(unittest.TestCase):
     def test_unicode_placeholder_in_braces_is_kept(self) -> None:
         self.assertEqual(check("Zone {区域1}", "Zona {区域1}", []), [])
         self.assertIn("tokens", check("Zone {区域1}", "Zona {区域2}", []))
+
+    def test_dollar_code_followed_by_single_uppercase_word(self) -> None:
+        self.assertEqual(
+            check("$SThe sun burns.$EA two-stage combo.", "$SIl sole brucia.$EUna combo a due fasi.", []),
+            [],
+        )
+        self.assertEqual(
+            check("$SThe winds blow.$E Can cast.", "$SI venti soffiano.$E Può lanciare.", []),
+            [],
+        )
+        self.assertIn("tokens", check("$SThe winds blow.$E", "$SI venti soffiano.", []))
+
+    def test_percent_followed_by_color_end_is_not_printf(self) -> None:
+        self.assertEqual(tokens("Deals #Y15%#E damage."), ["#Y", "#E"])
+        self.assertEqual(
+            check("Grants #Y15% damage#E.", "Concede danni del #Y15%#E.", []),
+            [],
+        )
+        self.assertIn("tokens", check("Deals #Y15%#E damage.", "Infligge #Y15% di danni.", []))
+
+    def test_color_end_followed_by_hex_like_word_is_not_hex_color(self) -> None:
+        self.assertEqual(
+            check("#8c5823Food: #EAffects journey", "#8c5823Cibo: #EInfluisce sul viaggio", []),
+            [],
+        )
+        self.assertEqual(
+            check("#YSkill#Eeffect active", "#YAbilità#Eeffetto attivo", []),
+            [],
+        )
+        self.assertEqual(
+            check("#FFFFFFRewards", "#FFFFFFRicompense", []),
+            [],
+        )
+        self.assertIn("tokens", check("#8c5823Food: #EAffects journey", "#8c5823Cibo: Influisce sul viaggio", []))
 
 
 if __name__ == "__main__":
